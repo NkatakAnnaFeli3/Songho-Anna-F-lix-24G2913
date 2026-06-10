@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Songo Master - Python & Web</title>
+    <style>
+        body {
+            background-color: #2c1d11;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            color: #fff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .game-container {
+            text-align: center;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.8);
+        }
+        h1 { color: #d4a373; margin-top: 0; }
+        .scoreboard {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 20px;
+        }
+        .score {
+            background: #4a3728;
+            padding: 12px 25px;
+            border-radius: 8px;
+            border: 2px solid transparent;
+            font-size: 1.1rem;
+        }
+        .score.active {
+            border-color: #d4a373;
+            box-shadow: 0 0 15px #d4a373;
+        }
+        .score span { font-weight: bold; color: #ffb703; }
+        .status { font-size: 1.3rem; color: #e6ccb2; margin-bottom: 25px; min-height: 30px; }
+        
+        /* Tablier en bois */
+        .board {
+            background: #654321;
+            border: 12px solid #3d2511;
+            border-radius: 30px;
+            padding: 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+            box-shadow: inset 0 0 30px rgba(0,0,0,0.9);
+        }
+        .row { display: flex; gap: 20px; }
+        
+        /* Cases (Trou de Songo) */
+        .pit {
+            width: 75px;
+            height: 75px;
+            background: #231408;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            box-shadow: inset 0 8px 12px rgba(0,0,0,0.9), 0 2px 3px rgba(255,255,255,0.1);
+            transition: all 0.2s ease;
+        }
+        .pit:hover:not(.disabled) {
+            background: #3a220f;
+            transform: scale(1.1);
+        }
+        .pit.disabled {
+            cursor: not-allowed;
+            opacity: 0.5;
+        }
+        .seeds {
+            color: #ffb703;
+            font-size: 1.7rem;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+        }
+        .reset-btn {
+            margin-top: 25px;
+            background-color: #b07d62;
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            font-size: 1rem;
+            font-weight: bold;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .reset-btn:hover { background-color: #d4a373; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <h1>🎴 Songo Pro</h1>
+        
+        <div class="scoreboard">
+            <div id="score-1" class="score">Joueur 2 (Haut) : <span id="s1">0</span></div>
+            <div id="score-0" class="score">Joueur 1 (Bas) : <span id="s0">0</span></div>
+        </div>
+
+        <div id="status" class="status">Chargement...</div>
+
+        <div class="board">
+            <div class="row" id="row-top"></div>
+            <div class="row" id="row-bottom"></div>
+        </div>
+
+        <button class="reset-btn" onclick="resetGame()">Réinitialiser le jeu</button>
+    </div>
+
+    <script>
+        const API_URL = "http://127.0.0.1:5000/api";
+
+        // Mettre à jour graphiquement le tablier sans recharger la page
+        function updateUI(state) {
+            document.getElementById('s0').innerText = state.scores[0];
+            document.getElementById('s1').innerText = state.scores[1];
+            document.getElementById('status').innerText = state.message;
+
+            // Gestion de la surbrillance du joueur actif
+            document.getElementById('score-0').className = `score ${state.tour === 0 ? 'active' : ''}`;
+            document.getElementById('score-1').className = `score ${state.tour === 1 ? 'active' : ''}`;
+
+            const rowTop = document.getElementById('row-top');
+            const rowBottom = document.getElementById('row-bottom');
+            
+            rowTop.innerHTML = '';
+            rowBottom.innerHTML = '';
+
+            // Génération de la rangée du haut (Joueur 2 : de 13 à 7)
+            for (let i = 13; i >= 7; i--) {
+                const disabled = state.tour === 0 ? 'disabled' : '';
+                rowTop.innerHTML += `
+                    <div class="pit ${disabled}" onclick="${state.tour === 1 ? `makeMove(${i})` : ''}">
+                        <span class="seeds">${state.board[i]}</span>
+                    </div>`;
+            }
+
+            // Génération de la rangée du bas (Joueur 1 : de 0 à 6)
+            for (let i = 0; i <= 6; i++) {
+                const disabled = state.tour === 1 ? 'disabled' : '';
+                rowBottom.innerHTML += `
+                    <div class="pit ${disabled}" onclick="${state.tour === 0 ? `makeMove(${i})` : ''}">
+                        <span class="seeds">${state.board[i]}</span>
+                    </div>`;
+            }
+        }
+
+        // Récupérer l'état initial au chargement
+        async function fetchState() {
+            const res = await fetch(`${API_URL}/state`);
+            const data = await res.json();
+            updateUI(data);
+        }
+
+        // Envoyer un coup au serveur Python
+        async function makeMove(pitIndex) {
+            const currentTour = document.getElementById('score-0').classList.contains('active') ? 0 : 1;
+            const res = await fetch(`${API_URL}/play`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pit: pitIndex, player: currentTour })
+            });
+            const data = await res.json();
+            if(data.error) alert(data.error);
+            else updateUI(data);
+        }
+
+        // Réinitialiser la partie
+        async function resetGame() {
+            const res = await fetch(`${API_URL}/reset`, { method: 'POST' });
+            const data = await res.json();
+            updateUI(data);
+        }
+
+        // Démarrage
+        fetchState();
+    </script>
+</body>
+</html>
